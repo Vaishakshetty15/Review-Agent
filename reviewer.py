@@ -48,9 +48,14 @@ def select_context(file: ChangedFile, whole_file_text: str, diff_text: str,
     return Chunk(path=file.path, content=diff_text, mode="expanded_diff")
 
 
-def build_messages(manifest: str, chunk: Chunk) -> list[dict]:
+def build_messages(manifest: str, chunk: Chunk, changed_lines=None) -> list[dict]:
     user = (f"{manifest}\n\n=== FOCUS FILE: {chunk.path} "
             f"({chunk.mode}) ===\n{chunk.content}")
+    if changed_lines:
+        nums = ", ".join(str(n) for n in sorted(changed_lines))
+        user += ("\n\n=== CHANGED LINES ===\n"
+                 "Only report findings whose line is one of these changed line "
+                 f"numbers; ignore issues on unchanged lines: {nums}")
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user},
@@ -72,9 +77,9 @@ def parse_review(text: str) -> ReviewResult:
 
 
 def review_chunk(client, model_endpoint: str, max_tokens: int,
-                 manifest: str, chunk: Chunk, *, max_retries: int = 2,
-                 sleep=time.sleep) -> ReviewResult:
-    messages = build_messages(manifest, chunk)
+                 manifest: str, chunk: Chunk, *, changed_lines=None,
+                 max_retries: int = 2, sleep=time.sleep) -> ReviewResult:
+    messages = build_messages(manifest, chunk, changed_lines)
 
     def _create(msgs):
         last_exc = None
