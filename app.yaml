@@ -1,0 +1,14 @@
+command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+env:
+  - name: ADO_ORG_URL
+    value: "https://dev.azure.com/<org>"
+  - name: MODEL_ENDPOINT
+    value: "databricks-claude-sonnet-4-6"
+  - name: MAX_OUTPUT_TOKENS
+    value: "8000"
+  - name: ADO_PAT
+    valueFrom: "pr-review/ado-pat"
+  - name: WEBHOOK_SECRET
+    valueFrom: "pr-review/webhook-secret"
+  - name: LAKEBASE_DSN
+    valueFrom: "pr-review/lakebase-dsn"
