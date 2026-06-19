@@ -93,7 +93,7 @@ def review_chunk(client, model_endpoint: str, max_tokens: int,
     text = resp.choices[0].message.content
     try:
         return parse_review(text)
-    except (ValueError, json.JSONDecodeError):
+    except ValueError:
         repair = messages + [
             {"role": "assistant", "content": text},
             {"role": "user", "content": _REPAIR_PROMPT},

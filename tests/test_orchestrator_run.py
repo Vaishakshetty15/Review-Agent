@@ -1,5 +1,5 @@
 from config import Config
-from ado_client import ChangedFile, PullRequest
+from ado_client import ChangedFile
 from models import Finding, ReviewResult
 from state_store import InMemoryStateStore
 from orchestrator import run_review, render_summary

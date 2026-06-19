@@ -88,14 +88,16 @@ def run_review(ado, model_client, store, cfg, *, project, repo_id, pr_id, head_s
         ado.post_summary_thread(project, repo_id, pr_id,
                                 render_summary(results, skipped))
 
-        for finding in store.new_findings(pr_id, all_findings):
+        to_post = store.new_findings(pr_id, all_findings)
+        for finding in to_post:
             tid = ado.post_inline_thread(project, repo_id, pr_id,
                                          finding.file, finding.line, finding.message)
             store.record_posted(pr_id, finding, tid)
 
         store.complete_review(pr_id, head_sha)
         logger.info("pr=%s sha=%s reviewed: %d findings, %d skipped",
-                    pr_id, head_sha, len(all_findings), len(skipped))
+                    pr_id, head_sha, len(to_post), len(skipped))
     except Exception:
         logger.exception("review failed for pr=%s sha=%s", pr_id, head_sha)
+        store.release_review(pr_id, head_sha)
         raise

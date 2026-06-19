@@ -73,3 +73,29 @@ def test_run_review_skips_one_failed_file_continues_others(monkeypatch):
                             pr_id=8, head_sha="sha2")
     assert ado.inline_calls and ado.inline_calls[0][3] == "b.py"  # b reviewed
     assert store.claim_review(8, "sha2") is False                 # completed, not released
+
+
+class _BoomSummaryAdo(FakeAdo):
+    """FakeAdo whose post_summary_thread raises after a successful file review."""
+    def post_summary_thread(self, *a):
+        raise RuntimeError("ADO summary thread failed")
+
+
+def test_run_review_releases_claim_on_partial_failure_after_file_success(monkeypatch):
+    """Claim must be released when a late step (post_summary_thread) raises
+    after at least one file review succeeded, so a retry can re-claim."""
+    monkeypatch.setattr(
+        orchestrator, "review_chunk",
+        lambda *a, **k: ReviewResult(
+            "ok", "comment",
+            [Finding("a.py", 1, "low", "style", "nit", None)]
+        ),
+    )
+    store = InMemoryStateStore()
+    ado = _BoomSummaryAdo()
+    import pytest
+    with pytest.raises(RuntimeError, match="ADO summary thread failed"):
+        orchestrator.run_review(ado, object(), store, CFG, project="p", repo_id="r",
+                                pr_id=9, head_sha="sha3")
+    # Claim must have been released so a retry can proceed
+    assert store.claim_review(9, "sha3") is True
