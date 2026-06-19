@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 from ado_client import ChangedFile
 from config import Config, should_skip
+from reviewer import build_manifest, review_chunk, select_context
+
+logger = logging.getLogger("pr_review")
 
 
 @dataclass
@@ -28,3 +32,55 @@ def plan_review(files: list[ChangedFile], cfg: Config) -> ReviewPlan:
 
     tier = "normal" if total_lines <= cfg.single_shot_max_lines else "large"
     return ReviewPlan(files=reviewable, skipped_overflow=[], tier=tier)
+
+
+def render_summary(results, overflow) -> str:
+    verdicts = [r.verdict for r in results]
+    verdict = ("request_changes" if "request_changes" in verdicts
+               else "comment" if "comment" in verdicts else "approve")
+    total = sum(len(r.findings) for r in results)
+    lines = [f"## AI Review (advisory) — verdict: **{verdict}**",
+             f"{total} finding(s) across {len(results)} file(s)."]
+    for r in results:
+        if r.summary:
+            lines.append(f"- {r.summary}")
+    if overflow:
+        names = ", ".join(f.path for f in overflow)
+        lines.append(f"\n_Skipped (PR too large): {names}_")
+    return "\n".join(lines)
+
+
+def run_review(ado, model_client, store, cfg, *, project, repo_id, pr_id, head_sha):
+    if not store.claim_review(pr_id, head_sha):
+        logger.info("pr=%s sha=%s already claimed; skipping", pr_id, head_sha)
+        return
+
+    try:
+        all_files = ado.get_changed_files(project, repo_id, pr_id)
+        plan = plan_review(all_files, cfg)
+        manifest = build_manifest(plan.files)
+
+        results = []
+        all_findings = []
+        for f in plan.files:
+            content = ado.get_file_content(project, repo_id, f.path, head_sha)
+            chunk = select_context(f, content, content, cfg)
+            result = review_chunk(model_client, cfg.model_endpoint,
+                                  cfg.max_output_tokens, manifest, chunk)
+            results.append(result)
+            all_findings.extend(result.findings)
+
+        ado.post_summary_thread(project, repo_id, pr_id,
+                                render_summary(results, plan.skipped_overflow))
+
+        for finding in store.new_findings(pr_id, all_findings):
+            tid = ado.post_inline_thread(project, repo_id, pr_id,
+                                         finding.file, finding.line, finding.message)
+            store.record_posted(pr_id, finding, tid)
+
+        store.complete_review(pr_id, head_sha)
+        logger.info("pr=%s sha=%s reviewed: %d findings",
+                    pr_id, head_sha, len(all_findings))
+    except Exception:
+        logger.exception("review failed for pr=%s sha=%s", pr_id, head_sha)
+        raise
