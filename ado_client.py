@@ -82,3 +82,34 @@ class AdoClient:
                "versionDescriptor.versionType": "commit"},
         )
         return resp.text
+
+    def _post(self, url: str, payload: dict) -> dict:
+        resp = self._http.post(
+            url, params={"api-version": API_VERSION}, json=payload, timeout=30
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def post_summary_thread(self, project: str, repo_id: str, pr_id: int,
+                            markdown: str) -> int:
+        url = f"{self._base(project, repo_id)}/pullRequests/{pr_id}/threads"
+        payload = {
+            "comments": [{"parentCommentId": 0, "content": markdown, "commentType": "text"}],
+            "status": "active",
+        }
+        return self._post(url, payload)["id"]
+
+    def post_inline_thread(self, project: str, repo_id: str, pr_id: int,
+                           path: str, line: int, markdown: str) -> int:
+        url = f"{self._base(project, repo_id)}/pullRequests/{pr_id}/threads"
+        file_path = path if path.startswith("/") else f"/{path}"
+        payload = {
+            "comments": [{"parentCommentId": 0, "content": markdown, "commentType": "text"}],
+            "status": "active",
+            "threadContext": {
+                "filePath": file_path,
+                "rightFileStart": {"line": line, "offset": 1},
+                "rightFileEnd": {"line": line, "offset": 1},
+            },
+        }
+        return self._post(url, payload)["id"]
