@@ -1,2 +1,2 @@
-azure-functions
-requests
+azure-functions>=1.24,<2
+requests==2.32.*

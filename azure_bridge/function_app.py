@@ -2,7 +2,6 @@ import logging
 import os
 
 import azure.functions as func
-import requests
 
 import bridge_core
 
@@ -12,8 +11,10 @@ app = func.FunctionApp()
 @app.route(route="ado-webhook", auth_level=func.AuthLevel.FUNCTION,
            methods=["POST"])
 def ado_webhook(req: func.HttpRequest) -> func.HttpResponse:
-    if not bridge_core.validate_ado_secret(
-            req.headers.get("X-ADO-Secret"), os.environ.get("ADO_SHARED_SECRET")):
+    expected = os.environ.get("ADO_SHARED_SECRET")
+    if not expected:
+        logging.error("ADO_SHARED_SECRET is not configured")
+    if not bridge_core.validate_ado_secret(req.headers.get("X-ADO-Secret"), expected):
         return func.HttpResponse("unauthorized", status_code=401)
 
     try:
@@ -31,8 +32,10 @@ def ado_webhook(req: func.HttpRequest) -> func.HttpResponse:
             os.environ["APP_WEBHOOK_URL"], token,
             os.environ["REVIEW_SECRET"], req.get_body(),
         )
-    except requests.RequestException:
+    except Exception:
         logging.exception("forward to app failed")
         return func.HttpResponse("upstream error", status_code=502)
 
-    return func.HttpResponse(text or "", status_code=status)
+    if status >= 400:
+        logging.warning("app webhook returned status %s", status)
+    return func.HttpResponse(text, status_code=status, mimetype="application/json")
