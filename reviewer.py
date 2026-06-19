@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass
 
 from ado_client import ChangedFile
 from config import Config
+from models import ReviewResult
 
 SYSTEM_PROMPT = """You are a senior software engineer reviewing a pull request.
 The codebase is polyglot (Java/AEM, JavaScript/TypeScript, React, Node, Python,
@@ -51,3 +54,37 @@ def build_messages(manifest: str, chunk: Chunk) -> list[dict]:
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user},
     ]
+
+
+_JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+_REPAIR_PROMPT = ("Your previous response was not valid JSON matching the required "
+                  "schema. Respond again with ONLY the JSON object, no prose, no "
+                  "code fences.")
+
+
+def parse_review(text: str) -> ReviewResult:
+    match = _JSON_RE.search(text)
+    if not match:
+        raise ValueError("no JSON object found in model response")
+    return ReviewResult.from_dict(json.loads(match.group(0)))
+
+
+def review_chunk(client, model_endpoint: str, max_tokens: int,
+                 manifest: str, chunk: Chunk) -> ReviewResult:
+    messages = build_messages(manifest, chunk)
+    resp = client.chat.completions.create(
+        model=model_endpoint, messages=messages, max_tokens=max_tokens,
+    )
+    text = resp.choices[0].message.content
+    try:
+        return parse_review(text)
+    except (ValueError, json.JSONDecodeError):
+        repair = messages + [
+            {"role": "assistant", "content": text},
+            {"role": "user", "content": _REPAIR_PROMPT},
+        ]
+        resp2 = client.chat.completions.create(
+            model=model_endpoint, messages=repair, max_tokens=max_tokens,
+        )
+        return parse_review(resp2.choices[0].message.content)
