@@ -35,3 +35,18 @@ def get_databricks_token(host: str, client_id: str, client_secret: str,
     _TOKEN_CACHE["access_token"] = body["access_token"]
     _TOKEN_CACHE["expires_at"] = now + int(body.get("expires_in", 3600))
     return _TOKEN_CACHE["access_token"]
+
+
+def forward_to_app(app_url: str, token: str, review_secret: str,
+                   body: bytes) -> tuple[int, str]:
+    resp = requests.post(
+        app_url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Review-Secret": review_secret,
+            "Content-Type": "application/json",
+        },
+        data=body,
+        timeout=(5, 30),
+    )
+    return resp.status_code, resp.text

@@ -63,3 +63,27 @@ def test_get_token_raises_on_oidc_error():
     responses.add(responses.POST, TOKEN_URL, status=401, json={"error": "bad"})
     with pytest.raises(Exception):
         get_databricks_token("https://wk.example.net", "cid", "csec", now=1000)
+
+
+from bridge_core import forward_to_app
+
+APP_URL = "https://app.example.net/api/webhook"
+
+
+@responses.activate
+def test_forward_attaches_auth_and_secret_and_passes_body():
+    responses.add(responses.POST, APP_URL, json={"status": "accepted"}, status=202)
+    status, text = forward_to_app(APP_URL, "tok1", "rev-secret", b'{"resource":{}}')
+    assert status == 202
+    req = responses.calls[0].request
+    assert req.headers["Authorization"] == "Bearer tok1"
+    assert req.headers["X-Review-Secret"] == "rev-secret"
+    assert req.body == b'{"resource":{}}'   # body passed through unchanged
+
+
+@responses.activate
+def test_forward_returns_app_status_verbatim():
+    responses.add(responses.POST, APP_URL, body="bad request", status=400)
+    status, text = forward_to_app(APP_URL, "tok1", "rev-secret", b"{}")
+    assert status == 400
+    assert text == "bad request"
