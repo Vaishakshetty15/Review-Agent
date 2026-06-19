@@ -73,6 +73,16 @@ class AdoClient:
                                      change_type=e.get("changeType", "edit")))
         return files
 
+    def get_base_sha(self, project: str, repo_id: str, pr_id: int) -> str:
+        base = f"{self._base(project, repo_id)}/pullRequests/{pr_id}/iterations"
+        iters = self._get(base).json()["value"]
+        latest = max(iters, key=lambda i: i["id"])
+        common = (latest.get("commonRefCommit") or {}).get("commitId")
+        if common:
+            return common
+        pr = self._get(f"{self._base(project, repo_id)}/pullRequests/{pr_id}").json()
+        return pr["lastMergeTargetCommit"]["commitId"]
+
     def get_file_content(self, project: str, repo_id: str, path: str, commit_sha: str) -> str:
         url = f"{self._base(project, repo_id)}/items"
         resp = self._get(
