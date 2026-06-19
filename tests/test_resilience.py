@@ -31,8 +31,11 @@ class FlakyClient:
 
 class FakeAdo:
     def __init__(self): self.summary_calls = []; self.inline_calls = []; self._t = 0
-    def get_changed_files(self, *a): return [ChangedFile("a.py", "edit", 5)]
-    def get_file_content(self, *a, **k): return "code"
+    def get_base_sha(self, *a): return "basesha"
+    def get_changed_files(self, *a): return [ChangedFile("a.py", "edit", 0)]
+    def get_file_content(self, project, repo_id, path, sha):
+        # base != head so changed lines is non-empty and includes line 2
+        return "l1\nl3" if sha == "basesha" else "l1\nNEW\nl3"
     def post_summary_thread(self, *a): self.summary_calls.append(a[-1]); self._t += 1; return self._t
     def post_inline_thread(self, *a): self.inline_calls.append(a); self._t += 1; return self._t
 
@@ -88,7 +91,7 @@ def test_run_review_releases_claim_on_partial_failure_after_file_success(monkeyp
         orchestrator, "review_chunk",
         lambda *a, **k: ReviewResult(
             "ok", "comment",
-            [Finding("a.py", 1, "low", "style", "nit", None)]
+            [Finding("a.py", 2, "low", "style", "nit", None)]
         ),
     )
     store = InMemoryStateStore()

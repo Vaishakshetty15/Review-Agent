@@ -1,3 +1,4 @@
+import orchestrator
 from config import Config
 from ado_client import ChangedFile
 from models import Finding, ReviewResult
@@ -13,8 +14,13 @@ class FakeAdo:
         self.summary_calls = []
         self.inline_calls = []
         self._tid = 0
-    def get_changed_files(self, *a): return [ChangedFile("a.py", "edit", 5)]
-    def get_file_content(self, *a, **k): return "code"
+    def get_base_sha(self, *a):
+        return "basesha"
+    def get_changed_files(self, *a):
+        return [ChangedFile("a.py", "edit", 0)]
+    def get_file_content(self, project, repo_id, path, sha):
+        # base has 3 lines; head inserts a line at new-line 3 -> changed == {3}
+        return "l1\nl2\nl4" if sha == "basesha" else "l1\nl2\nbad_line_3\nl4"
     def post_summary_thread(self, p, r, pr, md):
         self.summary_calls.append(md); self._tid += 1; return self._tid
     def post_inline_thread(self, p, r, pr, path, line, md):
@@ -64,3 +70,29 @@ def test_run_review_dedupes_already_posted(monkeypatch):
     run_review(ado, object(), store, CFG, project="p", repo_id="r",
                pr_id=7, head_sha="sha")
     assert ado.inline_calls == []    # finding already posted -> skipped
+
+
+def test_run_review_drops_off_diff_findings(monkeypatch):
+    from models import Finding, ReviewResult
+    result = ReviewResult("s", "comment", [
+        Finding("a.py", 3, "high", "security", "on-diff", None),
+        Finding("a.py", 99, "high", "security", "off-diff", None),
+    ])
+    monkeypatch.setattr(orchestrator, "review_chunk", lambda *a, **k: result)
+    ado, store = FakeAdo(), InMemoryStateStore()
+    run_review(ado, object(), store, CFG, project="p", repo_id="r",
+               pr_id=7, head_sha="sha")
+    posted_lines = [c[1] for c in ado.inline_calls]
+    assert posted_lines == [3]   # line 99 dropped (not a changed line)
+
+
+def test_run_review_skips_file_with_no_changed_lines(monkeypatch):
+    monkeypatch.setattr(orchestrator, "review_chunk", lambda *a, **k: _result())
+    class NoChangeAdo(FakeAdo):
+        def get_file_content(self, project, repo_id, path, sha):
+            return "same\ncontent"   # base == head -> changed == set()
+    ado, store = NoChangeAdo(), InMemoryStateStore()
+    run_review(ado, object(), store, CFG, project="p", repo_id="r",
+               pr_id=7, head_sha="sha")
+    assert ado.inline_calls == []
+    assert store.claim_review(7, "sha") is False  # completed, not released
