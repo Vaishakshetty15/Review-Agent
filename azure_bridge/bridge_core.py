@@ -1,0 +1,37 @@
+from __future__ import annotations
+
+import hmac
+import time
+
+import requests
+
+_TOKEN_CACHE: dict = {}
+
+
+def validate_ado_secret(provided: str | None, expected: str | None) -> bool:
+    if not provided or not expected:
+        return False
+    return hmac.compare_digest(provided, expected)
+
+
+def _reset_token_cache() -> None:
+    _TOKEN_CACHE.clear()
+
+
+def get_databricks_token(host: str, client_id: str, client_secret: str,
+                         *, now: float | None = None) -> str:
+    now = time.time() if now is None else now
+    token = _TOKEN_CACHE.get("access_token")
+    if token and now < _TOKEN_CACHE.get("expires_at", 0) - 60:
+        return token
+    resp = requests.post(
+        f"{host.rstrip('/')}/oidc/v1/token",
+        data={"grant_type": "client_credentials", "scope": "all-apis"},
+        auth=(client_id, client_secret),
+        timeout=(5, 15),
+    )
+    resp.raise_for_status()
+    body = resp.json()
+    _TOKEN_CACHE["access_token"] = body["access_token"]
+    _TOKEN_CACHE["expires_at"] = now + int(body.get("expires_in", 3600))
+    return _TOKEN_CACHE["access_token"]
