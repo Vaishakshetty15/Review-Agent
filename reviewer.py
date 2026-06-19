@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 
 from ado_client import ChangedFile
@@ -71,11 +72,24 @@ def parse_review(text: str) -> ReviewResult:
 
 
 def review_chunk(client, model_endpoint: str, max_tokens: int,
-                 manifest: str, chunk: Chunk) -> ReviewResult:
+                 manifest: str, chunk: Chunk, *, max_retries: int = 2,
+                 sleep=time.sleep) -> ReviewResult:
     messages = build_messages(manifest, chunk)
-    resp = client.chat.completions.create(
-        model=model_endpoint, messages=messages, max_tokens=max_tokens,
-    )
+
+    def _create(msgs):
+        last_exc = None
+        for attempt in range(max_retries + 1):
+            try:
+                return client.chat.completions.create(
+                    model=model_endpoint, messages=msgs, max_tokens=max_tokens,
+                )
+            except Exception as exc:  # transient API/network error
+                last_exc = exc
+                if attempt < max_retries:
+                    sleep(2 ** attempt)
+        raise last_exc
+
+    resp = _create(messages)
     text = resp.choices[0].message.content
     try:
         return parse_review(text)
@@ -84,7 +98,4 @@ def review_chunk(client, model_endpoint: str, max_tokens: int,
             {"role": "assistant", "content": text},
             {"role": "user", "content": _REPAIR_PROMPT},
         ]
-        resp2 = client.chat.completions.create(
-            model=model_endpoint, messages=repair, max_tokens=max_tokens,
-        )
-        return parse_review(resp2.choices[0].message.content)
+        return parse_review(_create(repair).choices[0].message.content)

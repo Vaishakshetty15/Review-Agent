@@ -62,16 +62,31 @@ def run_review(ado, model_client, store, cfg, *, project, repo_id, pr_id, head_s
 
         results = []
         all_findings = []
+        failed_files = []
         for f in plan.files:
-            content = ado.get_file_content(project, repo_id, f.path, head_sha)
-            chunk = select_context(f, content, content, cfg)
-            result = review_chunk(model_client, cfg.model_endpoint,
-                                  cfg.max_output_tokens, manifest, chunk)
-            results.append(result)
-            all_findings.extend(result.findings)
+            try:
+                content = ado.get_file_content(project, repo_id, f.path, head_sha)
+                chunk = select_context(f, content, content, cfg)
+                result = review_chunk(model_client, cfg.model_endpoint,
+                                      cfg.max_output_tokens, manifest, chunk)
+                results.append(result)
+                all_findings.extend(result.findings)
+            except Exception:
+                logger.exception("file review failed: pr=%s file=%s", pr_id, f.path)
+                failed_files.append(f)
 
+        if not results:  # total failure (e.g. model endpoint down)
+            ado.post_summary_thread(project, repo_id, pr_id,
+                                    "## AI Review\nAutomated review unavailable "
+                                    "(model error); it will retry on the next update.")
+            store.release_review(pr_id, head_sha)
+            logger.warning("pr=%s sha=%s all files failed; released claim",
+                           pr_id, head_sha)
+            return
+
+        skipped = plan.skipped_overflow + failed_files
         ado.post_summary_thread(project, repo_id, pr_id,
-                                render_summary(results, plan.skipped_overflow))
+                                render_summary(results, skipped))
 
         for finding in store.new_findings(pr_id, all_findings):
             tid = ado.post_inline_thread(project, repo_id, pr_id,
@@ -79,8 +94,8 @@ def run_review(ado, model_client, store, cfg, *, project, repo_id, pr_id, head_s
             store.record_posted(pr_id, finding, tid)
 
         store.complete_review(pr_id, head_sha)
-        logger.info("pr=%s sha=%s reviewed: %d findings",
-                    pr_id, head_sha, len(all_findings))
+        logger.info("pr=%s sha=%s reviewed: %d findings, %d skipped",
+                    pr_id, head_sha, len(all_findings), len(skipped))
     except Exception:
         logger.exception("review failed for pr=%s sha=%s", pr_id, head_sha)
         raise
